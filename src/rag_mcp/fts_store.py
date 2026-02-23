@@ -53,7 +53,11 @@ class FTSStore:
                 in_review_by TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL DEFAULT 'draft',
                 revision INTEGER NOT NULL DEFAULT 1,
-                updated_at TEXT NOT NULL DEFAULT ''
+                updated_at TEXT NOT NULL DEFAULT '',
+                summary_short TEXT NOT NULL DEFAULT '',
+                summary_points TEXT NOT NULL DEFAULT '[]',
+                summary TEXT NOT NULL DEFAULT '',
+                highlights TEXT NOT NULL DEFAULT '[]'
             );
 
             CREATE TABLE IF NOT EXISTS document_revisions (
@@ -70,6 +74,10 @@ class FTSStore:
                 status TEXT NOT NULL DEFAULT 'draft',
                 categories TEXT NOT NULL DEFAULT '[]',
                 updated_at TEXT NOT NULL DEFAULT '',
+                summary_short TEXT NOT NULL DEFAULT '',
+                summary_points TEXT NOT NULL DEFAULT '[]',
+                summary TEXT NOT NULL DEFAULT '',
+                highlights TEXT NOT NULL DEFAULT '[]',
                 UNIQUE(file_path, revision)
             );
 
@@ -126,6 +134,10 @@ class FTSStore:
             "revision": "INTEGER NOT NULL DEFAULT 1",
             "updated_at": "TEXT NOT NULL DEFAULT ''",
             "categories": "TEXT NOT NULL DEFAULT '[]'",
+            "summary_short": "TEXT NOT NULL DEFAULT ''",
+            "summary_points": "TEXT NOT NULL DEFAULT '[]'",
+            "summary": "TEXT NOT NULL DEFAULT ''",
+            "highlights": "TEXT NOT NULL DEFAULT '[]'",
         }
         for col, typedef in new_cols.items():
             if col not in existing_cols:
@@ -175,6 +187,17 @@ class FTSStore:
             else:
                 self._conn.execute("UPDATE document_revisions SET in_review_by = flagged_by WHERE in_review_by = '' AND flagged_by != ''")
                 self._conn.execute("ALTER TABLE document_revisions DROP COLUMN flagged_by")
+
+        # Migrate summary columns for revisions table
+        rev_summary_cols = {
+            "summary_short": "TEXT NOT NULL DEFAULT ''",
+            "summary_points": "TEXT NOT NULL DEFAULT '[]'",
+            "summary": "TEXT NOT NULL DEFAULT ''",
+            "highlights": "TEXT NOT NULL DEFAULT '[]'",
+        }
+        for col, typedef in rev_summary_cols.items():
+            if col not in rev_cols:
+                self._conn.execute(f"ALTER TABLE document_revisions ADD COLUMN {col} {typedef}")
 
         # Drop old index name so the new one can be created
         self._conn.execute("DROP INDEX IF EXISTS idx_doc_revisions_quality")
@@ -266,12 +289,19 @@ class FTSStore:
         categories: list[str] | None = None,
         revision: int | None = None,
         create_revision: bool = True,
+        summary_short: str = "",
+        summary_points: list[str] | None = None,
+        summary: str = "",
+        highlights: list[str] | None = None,
     ) -> None:
         """Insert or update a document in the store."""
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         category = category or ""
         author = (author or "Local").strip() or "Local"
         status_val = status if status is not None else quality
+
+        summary_points_json = json.dumps(summary_points or [])
+        highlights_json = json.dumps(highlights or [])
 
         # Ensure primary category is always in categories list
         if categories is None:
@@ -310,21 +340,25 @@ class FTSStore:
                            file_hash = ?, last_modified = ?,
                            date = ?, author = ?, approved_by = ?,
                            in_review_by = ?, status = ?, revision = ?, updated_at = ?,
-                           categories = ?
+                           categories = ?, summary_short = ?, summary_points = ?,
+                           summary = ?, highlights = ?
                        WHERE file_path = ?""",
                     (category, title, content, file_hash, last_modified,
                      date, author, approved_by, in_review_by, status_val, revision_value, now,
-                     categories_json, file_path),
+                     categories_json, summary_short, summary_points_json,
+                     summary, highlights_json, file_path),
                 )
         else:
             revision_value = int(revision) if revision is not None else 1
             self._conn.execute(
                 """INSERT INTO documents
                    (file_path, category, title, content, file_hash, last_modified,
-                    date, author, approved_by, in_review_by, status, revision, updated_at, categories)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    date, author, approved_by, in_review_by, status, revision, updated_at, categories,
+                    summary_short, summary_points, summary, highlights)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (file_path, category, title, content, file_hash, last_modified,
-                  date, author, approved_by, in_review_by, status_val, revision_value, now, categories_json),
+                  date, author, approved_by, in_review_by, status_val, revision_value, now, categories_json,
+                  summary_short, summary_points_json, summary, highlights_json),
             )
 
         if create_revision:
@@ -341,6 +375,10 @@ class FTSStore:
                 status=status_val,
                 categories_json=categories_json,
                 updated_at=now,
+                summary_short=summary_short,
+                summary_points_json=summary_points_json,
+                summary=summary,
+                highlights_json=highlights_json,
             )
 
         self._conn.commit()
@@ -359,12 +397,17 @@ class FTSStore:
         status: str,
         categories_json: str,
         updated_at: str,
+        summary_short: str = "",
+        summary_points_json: str = "[]",
+        summary: str = "",
+        highlights_json: str = "[]",
     ) -> None:
         self._conn.execute(
             """INSERT INTO document_revisions (
                    file_path, revision, category, title, content, date, author,
-                   approved_by, in_review_by, status, categories, updated_at
-               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   approved_by, in_review_by, status, categories, updated_at,
+                   summary_short, summary_points, summary, highlights
+               ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(file_path, revision) DO UPDATE SET
                    category = excluded.category,
                    title = excluded.title,
@@ -375,7 +418,11 @@ class FTSStore:
                    in_review_by = excluded.in_review_by,
                    status = excluded.status,
                    categories = excluded.categories,
-                   updated_at = excluded.updated_at""",
+                   updated_at = excluded.updated_at,
+                   summary_short = excluded.summary_short,
+                   summary_points = excluded.summary_points,
+                   summary = excluded.summary,
+                   highlights = excluded.highlights""",
             (
                 file_path,
                 revision,
@@ -389,6 +436,10 @@ class FTSStore:
                 status,
                 categories_json,
                 updated_at,
+                summary_short,
+                summary_points_json,
+                summary,
+                highlights_json,
             ),
         )
 
@@ -564,12 +615,115 @@ class FTSStore:
         scored.sort(key=lambda x: x[0], reverse=True)
         return [item[1] for item in scored[:limit]]
 
+    def search_by_summary_depth(
+        self,
+        query: str,
+        summary_depth: int = 3,
+        category: str | None = None,
+        limit: int = 10,
+        verified_only: bool = False,
+    ) -> list[FTSResult]:
+        """Search documents using tiered summary depth.
+
+        Depth 1: Search summary_short only (fastest, high-level scan).
+        Depth 2: Search summary_short + summary_points.
+        Depth 3: Search summary_short + summary + full content (default).
+        """
+        if not query.strip():
+            return []
+
+        words = [w.lower() for w in query.strip().split() if w.strip()]
+        if not words:
+            return []
+
+        quality_filter = "AND status = 'approved'" if verified_only else ""
+        cat_filter = ""
+        params: list = []
+        if category:
+            cat_filter = "AND EXISTS (SELECT 1 FROM json_each(categories) WHERE json_each.value = ?)"
+            params.append(category)
+
+        rows = self._conn.execute(
+            f"""SELECT file_path, category, title, content,
+                       summary_short, summary_points, summary
+                FROM documents
+                WHERE 1=1 {quality_filter} {cat_filter}""",
+            params,
+        ).fetchall()
+
+        scored: list[tuple[int, FTSResult]] = []
+        for row in rows:
+            summary_short_l = (row["summary_short"] or "").lower()
+            summary_l = (row["summary"] or "").lower()
+            title_l = row["title"].lower()
+            content_l = row["content"].lower()
+
+            try:
+                points: list[str] = json.loads(row["summary_points"] or "[]")
+            except Exception:
+                points = []
+            points_l = " ".join(p.lower() for p in points)
+
+            # Build searchable text based on depth
+            if summary_depth == 1:
+                searchable = summary_short_l or title_l
+            elif summary_depth == 2:
+                searchable = " ".join(filter(None, [summary_short_l, points_l, title_l]))
+            else:
+                searchable = " ".join(filter(None, [summary_short_l, points_l, summary_l, title_l, content_l]))
+
+            score = 0
+            first_idx = -1
+            for w in words:
+                if w in title_l:
+                    score += 3
+                if w in summary_short_l:
+                    score += 2
+                if w in points_l:
+                    score += 2
+                if summary_depth >= 3 and w in summary_l:
+                    score += 1
+                if summary_depth >= 3 and w in content_l:
+                    score += 1
+                    idx = content_l.find(w)
+                    if first_idx == -1 or (idx != -1 and idx < first_idx):
+                        first_idx = idx
+                if summary_depth <= 2 and w in searchable:
+                    idx = searchable.find(w)
+                    if first_idx == -1 or (idx != -1 and idx < first_idx):
+                        first_idx = idx
+
+            if score <= 0:
+                continue
+
+            snippet = searchable[:160]
+            if first_idx >= 0:
+                src = content_l if summary_depth >= 3 else searchable
+                start = max(0, first_idx - 40)
+                end = min(len(src), first_idx + 120)
+                snippet = (row["content"] if summary_depth >= 3 else searchable)[start:end]
+
+            scored.append((
+                score,
+                FTSResult(
+                    file_path=row["file_path"],
+                    category=row["category"],
+                    title=row["title"],
+                    snippet=snippet,
+                    rank=float(-score),
+                ),
+            ))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        return [item[1] for item in scored[:limit]]
+
     def get_document(self, file_path: str, latest_approved: bool = False) -> dict | None:
         """Get a single document by file path (current or latest approved revision)."""
         if latest_approved:
             row = self._conn.execute(
                 """SELECT file_path, category, title, content, date, author, approved_by,
-                          in_review_by, status, updated_at, categories, revision
+                          in_review_by, status, updated_at, categories, revision,
+                          summary_short, summary_points, summary, highlights
                    FROM document_revisions
                    WHERE file_path = ? AND status = 'approved'
                    ORDER BY revision DESC
@@ -578,7 +732,10 @@ class FTSStore:
             ).fetchone()
         else:
             row = self._conn.execute(
-                "SELECT file_path, category, title, content, date, author, approved_by, in_review_by, status, revision, updated_at, categories FROM documents WHERE file_path = ?",
+                """SELECT file_path, category, title, content, date, author, approved_by,
+                          in_review_by, status, revision, updated_at, categories,
+                          summary_short, summary_points, summary, highlights
+                   FROM documents WHERE file_path = ?""",
                 (file_path,),
             ).fetchone()
         if not row:
@@ -969,4 +1126,11 @@ def _normalize_document_dict(d: dict) -> dict:
         d["verified_by"] = d["approved_by"]
     if "in_review_by" in d:
         d["flagged_by"] = d["in_review_by"]
+    # Parse summary JSON arrays
+    d["summary_points"] = json.loads(d.get("summary_points") or "[]")
+    d["highlights"] = json.loads(d.get("highlights") or "[]")
+    if "summary_short" not in d:
+        d["summary_short"] = ""
+    if "summary" not in d:
+        d["summary"] = ""
     return d

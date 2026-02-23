@@ -192,3 +192,51 @@ newer archived body
 
         revisions = fts.get_revisions(fp)
         assert [r["revision"] for r in revisions] == [4, 3, 1]
+
+
+class TestIndexerProgressiveSummarization:
+    def test_indexer_passes_summaries(self, fts, tmp_path):
+        """Pipeline integration: parse_markdown → upsert_document → get_document returns summary fields."""
+        import textwrap
+        from rag_mcp.markdown_parser import parse_markdown
+
+        f = tmp_path / "networked.md"
+        f.write_text(
+            textwrap.dedent("""\
+                ---
+                title: Network Guide
+                categories: [summary-test]
+                summary_short: "How container networking works"
+                summary_points:
+                  - "Bridge networks isolate containers"
+                  - "Overlay networks span hosts"
+                summary: "Container networking provides isolation and connectivity."
+                ---
+
+                Full explanation of ==container networking== and ==overlay networks==.
+            """),
+            encoding="utf-8",
+        )
+
+        parsed = parse_markdown(f)
+        fts.upsert_document(
+            file_path=parsed.meta.file_path,
+            category=parsed.meta.category or "",
+            title=parsed.meta.title,
+            content=parsed.content,
+            file_hash="test_hash",
+            last_modified=1.0,
+            categories=parsed.meta.categories,
+            summary_short=parsed.meta.summary_short,
+            summary_points=parsed.meta.summary_points,
+            summary=parsed.meta.summary,
+            highlights=parsed.meta.highlights,
+        )
+
+        doc = fts.get_document(parsed.meta.file_path)
+        assert doc is not None
+        assert doc["summary_short"] == "How container networking works"
+        assert "Bridge networks isolate containers" in doc["summary_points"]
+        assert doc["summary"] == "Container networking provides isolation and connectivity."
+        assert "container networking" in doc["highlights"]
+        assert "overlay networks" in doc["highlights"]

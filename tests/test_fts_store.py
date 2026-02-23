@@ -260,3 +260,146 @@ class TestFTS5Escape:
 
     def test_single_word(self):
         assert _fts5_escape("python") == '"python"'
+
+
+class TestProgressiveSummarization:
+    def test_upsert_with_summaries(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="sum.md",
+            category="test",
+            title="Summary Doc",
+            content="Full content here.",
+            file_hash="h1",
+            last_modified=1.0,
+            summary_short="A brief one-liner",
+            summary_points=["Point A", "Point B"],
+            summary="A full paragraph summary.",
+            highlights=["key concept", "overview"],
+        )
+        doc = fts.get_document("sum.md")
+        assert doc is not None
+        assert doc["summary_short"] == "A brief one-liner"
+        assert doc["summary_points"] == ["Point A", "Point B"]
+        assert doc["summary"] == "A full paragraph summary."
+        assert doc["highlights"] == ["key concept", "overview"]
+
+    def test_summary_json_roundtrip(self, fts: FTSStore):
+        points = ["Alpha", "Beta", "Gamma"]
+        highlights = ["alpha", "beta"]
+        fts.upsert_document(
+            file_path="rt.md",
+            category="test",
+            title="Roundtrip",
+            content="Content.",
+            file_hash="h2",
+            last_modified=1.0,
+            summary_short="Short",
+            summary_points=points,
+            summary="Long form.",
+            highlights=highlights,
+        )
+        doc = fts.get_document("rt.md")
+        assert doc["summary_points"] == points
+        assert doc["highlights"] == highlights
+
+    def test_summaries_default_to_empty(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="nosub.md",
+            category="test",
+            title="No Summary",
+            content="Content.",
+            file_hash="h3",
+            last_modified=1.0,
+        )
+        doc = fts.get_document("nosub.md")
+        assert doc["summary_short"] == ""
+        assert doc["summary_points"] == []
+        assert doc["summary"] == ""
+        assert doc["highlights"] == []
+
+    def test_summaries_stored_in_revisions(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="revsum.md",
+            category="test",
+            title="Rev With Summary",
+            content="Content.",
+            file_hash="hrev",
+            last_modified=1.0,
+            summary_short="One liner",
+            summary_points=["P1"],
+            summary="Summary text.",
+            highlights=["P1"],
+            create_revision=True,
+        )
+        revisions = fts.get_revisions("revsum.md")
+        assert len(revisions) >= 1
+
+    def test_search_by_summary_depth_tier_1(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="tier1.md",
+            category="test",
+            title="Tier One",
+            content="Detailed content about containers.",
+            file_hash="ht1",
+            last_modified=1.0,
+            summary_short="Overview of container networking",
+            summary_points=["Point about bridge"],
+        )
+        fts.upsert_document(
+            file_path="other.md",
+            category="test",
+            title="Other Doc",
+            content="container networking mentioned in content only",
+            file_hash="ht2",
+            last_modified=1.0,
+            summary_short="Unrelated topic",
+        )
+        results = fts.search_by_summary_depth("container", summary_depth=1)
+        titles = [r.title for r in results]
+        # Only the one with "container" in summary_short should match at depth 1
+        assert "Tier One" in titles
+        assert "Other Doc" not in titles
+
+    def test_search_by_summary_depth_tier_3(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="tier3.md",
+            category="test",
+            title="Tier Three",
+            content="Deep content mentioning kubernetes",
+            file_hash="ht3",
+            last_modified=1.0,
+            summary_short="Cloud infrastructure",
+        )
+        results = fts.search_by_summary_depth("kubernetes", summary_depth=3)
+        titles = [r.title for r in results]
+        assert "Tier Three" in titles
+
+    def test_search_by_summary_depth_empty_query(self, fts: FTSStore):
+        assert fts.search_by_summary_depth("") == []
+        assert fts.search_by_summary_depth("   ") == []
+
+    def test_search_by_summary_depth_category_filter(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="cat1.md",
+            category="devops",
+            title="Devops Doc",
+            content="Docker containers deployment",
+            file_hash="hc1",
+            last_modified=1.0,
+            summary_short="Docker deployment overview",
+            categories=["devops"],
+        )
+        fts.upsert_document(
+            file_path="cat2.md",
+            category="python",
+            title="Python Doc",
+            content="Python code deployment",
+            file_hash="hc2",
+            last_modified=1.0,
+            summary_short="Python deployment overview",
+            categories=["python"],
+        )
+        results = fts.search_by_summary_depth("deployment", summary_depth=3, category="devops")
+        titles = [r.title for r in results]
+        assert "Devops Doc" in titles
+        assert "Python Doc" not in titles

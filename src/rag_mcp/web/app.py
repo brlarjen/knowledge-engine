@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import zipfile
 from difflib import SequenceMatcher
 from html import escape
@@ -162,6 +163,11 @@ async def page_document(request: Request) -> Response:
     _md.reset()
     rendered_html = _md.convert(doc["content"])
 
+    # Post-process rendered HTML to wrap ==highlighted== terms in <mark> tags
+    highlights = doc.get("highlights", [])
+    if highlights:
+        rendered_html = _highlight_rendered_content(rendered_html, highlights)
+
     # Get related documents
     related = _vectors.search_similar(file_path, doc.get("category") or "_uncategorized", n_results=5)
 
@@ -172,7 +178,27 @@ async def page_document(request: Request) -> Response:
         "related": related,
         "revisions": revisions,
         "latest_approved": latest_approved,
+        "summary_short": doc.get("summary_short", ""),
+        "summary_points": doc.get("summary_points", []),
+        "summary": doc.get("summary", ""),
+        "highlights": highlights,
     })
+
+
+def _highlight_rendered_content(html: str, highlights: list[str]) -> str:
+    """Wrap highlight terms in <mark> tags within rendered HTML.
+
+    Applies longest match first to avoid partial replacements.
+    Patterns are compiled once per term (sorted by length descending).
+    """
+    for term in sorted(highlights, key=len, reverse=True):
+        escaped_term = escape(term)
+        pattern = re.compile(
+            r"(?<![<\w])" + re.escape(escaped_term) + r"(?![>\w])",
+            re.IGNORECASE,
+        )
+        html = pattern.sub(lambda m: f"<mark>{m.group(0)}</mark>", html)
+    return html
 
 
 async def page_search(request: Request) -> Response:
@@ -323,29 +349,50 @@ async def api_search(request: Request) -> Response:
     query = request.query_params.get("q", "")
     category = request.query_params.get("category", None)
     search_type = request.query_params.get("type", "keyword")
+    summary_depth_str = request.query_params.get("summary_depth", "3")
+    try:
+        summary_depth = int(summary_depth_str)
+    except (ValueError, TypeError):
+        summary_depth = 3
     results = []
 
     if query:
-        if search_type in ("keyword", "hybrid"):
-            fts_results = _fts.search(query, category=category, limit=20, latest_approved=True)
+        if summary_depth in (1, 2):
+            fts_results = _fts.search_by_summary_depth(
+                query,
+                summary_depth=summary_depth,
+                category=category,
+                limit=20,
+            )
             for r in fts_results:
                 results.append({
                     "file_path": r.file_path,
                     "category": r.category,
                     "title": r.title,
                     "snippet": r.snippet,
-                    "source": "keyword",
+                    "source": "summary",
                 })
-        if search_type in ("semantic", "hybrid"):
-            vec_results = _vectors.search(query, category=category, n_results=20)
-            for r in vec_results:
-                results.append({
-                    "file_path": r.file_path,
-                    "category": r.category,
-                    "title": r.title,
-                    "snippet": r.content[:200],
-                    "source": "semantic",
-                })
+        else:
+            if search_type in ("keyword", "hybrid"):
+                fts_results = _fts.search(query, category=category, limit=20, latest_approved=True)
+                for r in fts_results:
+                    results.append({
+                        "file_path": r.file_path,
+                        "category": r.category,
+                        "title": r.title,
+                        "snippet": r.snippet,
+                        "source": "keyword",
+                    })
+            if search_type in ("semantic", "hybrid"):
+                vec_results = _vectors.search(query, category=category, n_results=20)
+                for r in vec_results:
+                    results.append({
+                        "file_path": r.file_path,
+                        "category": r.category,
+                        "title": r.title,
+                        "snippet": r.content[:200],
+                        "source": "semantic",
+                    })
 
     return JSONResponse(results)
 

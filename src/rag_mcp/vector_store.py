@@ -73,17 +73,36 @@ class VectorStore:
         self,
         category: str,
         chunks: list[dict],
+        document_summaries: dict[str, dict] | None = None,
     ) -> None:
         """Upsert chunks into the vector store.
 
-        Each chunk dict must have: chunk_id, content, file_path, category, title, heading_path
+        Each chunk dict must have: chunk_id, content, file_path, category, title, heading_path.
+        If document_summaries is provided, summary context is prepended to chunk text before
+        embedding (improves semantic relevance) while storing the original content.
         """
         if not chunks:
             return
 
         table = self._get_table(category)
 
-        texts = [c["content"] for c in chunks]
+        texts: list[str] = []
+        for c in chunks:
+            if document_summaries:
+                doc_sum = document_summaries.get(c["file_path"], {})
+                summary_short = doc_sum.get("summary_short", "")
+                summary_points: list[str] = doc_sum.get("summary_points", [])
+                if summary_short or summary_points:
+                    parts: list[str] = []
+                    if summary_short:
+                        parts.append(summary_short)
+                    parts.extend(summary_points)
+                    context_text = " | ".join(parts)
+                    enriched = (context_text + " " + c["content"]).strip()
+                    texts.append(enriched)
+                    continue
+            texts.append(c["content"])
+
         vectors = self._embed(texts)
 
         rows = []
