@@ -423,11 +423,17 @@ class Indexer:
             target_path, is_valid = _normalize_wikilink_target(text, file_index)
             if not is_valid:
                 logger.warning("File %s has broken wikilink: [[%s]]", file_path, text)
+            # Resolve actual title from target document if it exists
+            target_title = text
+            if is_valid:
+                target_doc = self.fts.get_document(target_path)
+                if target_doc:
+                    target_title = target_doc.get("title", text)
             links.append({
                 "link_text": text,
                 "target_file_path": target_path,
                 "is_valid": is_valid,
-                "target_title": text,
+                "target_title": target_title,
             })
         self.fts.upsert_links(file_path, links)
 

@@ -122,7 +122,7 @@ class FTSStore:
                 target_title TEXT NOT NULL DEFAULT '',
                 link_text TEXT NOT NULL,
                 is_valid INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
                 UNIQUE(source_file_path, target_file_path, link_text)
             );
 
