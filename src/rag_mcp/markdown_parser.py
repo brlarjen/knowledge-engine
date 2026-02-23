@@ -57,9 +57,23 @@ class ParsedDocument:
     meta: DocumentMeta
     content: str  # full body (without frontmatter)
     chunks: list[Chunk]
+    links: list[str] = field(default_factory=list)  # wikilinks found in body
 
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.+)$", re.MULTILINE)
+WIKILINK_RE = re.compile(r'\[\[([^\[\]]+)\]\]')
+
+
+def _extract_wikilinks(body: str) -> list[str]:
+    """Extract all [[...]] wikilinks from markdown body, deduplicated, order-preserved."""
+    seen: set[str] = set()
+    results: list[str] = []
+    for match in WIKILINK_RE.finditer(body):
+        text = match.group(1).strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            results.append(text)
+    return results
 
 
 def parse_markdown(file_path: Path) -> ParsedDocument:
@@ -121,8 +135,9 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
     )
 
     chunks = _split_by_headings(body, fp_str, primary_category, title)
+    links = _extract_wikilinks(body)
 
-    return ParsedDocument(meta=meta, content=body, chunks=chunks)
+    return ParsedDocument(meta=meta, content=body, chunks=chunks, links=links)
 
 
 def _split_by_headings(

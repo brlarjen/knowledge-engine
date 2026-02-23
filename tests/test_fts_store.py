@@ -260,3 +260,78 @@ class TestFTS5Escape:
 
     def test_single_word(self):
         assert _fts5_escape("python") == '"python"'
+
+
+class TestDocumentLinks:
+    def _create_docs(self, fts: FTSStore):
+        """Helper to create two docs for link tests."""
+        fts.upsert_document(
+            file_path="a.md", category="test", title="Doc A",
+            content="Doc A links to [[Doc B]]", file_hash="h1", last_modified=1.0,
+        )
+        fts.upsert_document(
+            file_path="b.md", category="test", title="Doc B",
+            content="Doc B content here", file_hash="h2", last_modified=1.0,
+        )
+
+    def test_upsert_links(self, fts: FTSStore):
+        self._create_docs(fts)
+        fts.upsert_links("a.md", [
+            {"link_text": "Doc B", "target_file_path": "b.md", "is_valid": True},
+        ])
+        outbound = fts.get_outbound_links("a.md")
+        assert "b.md" in outbound
+
+    def test_get_backlinks(self, fts: FTSStore):
+        self._create_docs(fts)
+        fts.upsert_links("a.md", [
+            {"link_text": "Doc B", "target_file_path": "b.md", "is_valid": True},
+        ])
+        backlinks = fts.get_backlinks("b.md")
+        assert len(backlinks) == 1
+        assert backlinks[0]["file_path"] == "a.md"
+        assert backlinks[0]["link_text"] == "Doc B"
+
+    def test_backlink_count(self, fts: FTSStore):
+        self._create_docs(fts)
+        fts.upsert_document(
+            file_path="c.md", category="test", title="Doc C",
+            content="Doc C also links to [[Doc B]]", file_hash="h3", last_modified=1.0,
+        )
+        fts.upsert_links("a.md", [
+            {"link_text": "Doc B", "target_file_path": "b.md", "is_valid": True},
+        ])
+        fts.upsert_links("c.md", [
+            {"link_text": "Doc B", "target_file_path": "b.md", "is_valid": True},
+        ])
+        assert fts.get_backlink_count("b.md") == 2
+
+    def test_broken_link_tracking(self, fts: FTSStore):
+        fts.upsert_document(
+            file_path="a.md", category="test", title="Doc A",
+            content="Link to [[Missing]]", file_hash="h1", last_modified=1.0,
+        )
+        fts.upsert_links("a.md", [
+            {"link_text": "Missing", "target_file_path": "missing.md", "is_valid": False},
+        ])
+        report = fts.get_link_validation_report()
+        assert len(report) == 1
+        assert report[0]["link_text"] == "Missing"
+
+    def test_link_cleanup_on_delete(self, fts: FTSStore):
+        self._create_docs(fts)
+        fts.upsert_links("a.md", [
+            {"link_text": "Doc B", "target_file_path": "b.md", "is_valid": True},
+        ])
+        assert fts.get_backlink_count("b.md") == 1
+        fts.delete_document("a.md")
+        assert fts.get_backlink_count("b.md") == 0
+
+    def test_upsert_links_replaces_existing(self, fts: FTSStore):
+        self._create_docs(fts)
+        fts.upsert_links("a.md", [
+            {"link_text": "Doc B", "target_file_path": "b.md", "is_valid": True},
+        ])
+        # Replace with empty list
+        fts.upsert_links("a.md", [])
+        assert fts.get_outbound_links("a.md") == []

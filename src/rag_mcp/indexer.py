@@ -406,7 +406,44 @@ class Indexer:
         )
 
         self.sync_vector_index(parsed.meta.file_path)
+
+        # Process wikilinks
+        if parsed.links:
+            self._process_wikilinks(parsed.meta.file_path, parsed.links)
+
         return True
+
+    def _process_wikilinks(self, file_path: str, link_texts: list[str]) -> None:
+        """Resolve wikilink targets and store link records."""
+        all_files = discover_files(self.config.knowledge_dir)
+        file_index = self._build_file_index(all_files)
+
+        links: list[dict] = []
+        for text in link_texts:
+            target_path, is_valid = _normalize_wikilink_target(text, file_index)
+            if not is_valid:
+                logger.warning("File %s has broken wikilink: [[%s]]", file_path, text)
+            links.append({
+                "link_text": text,
+                "target_file_path": target_path,
+                "is_valid": is_valid,
+                "target_title": text,
+            })
+        self.fts.upsert_links(file_path, links)
+
+    def _build_file_index(self, files: list[Path]) -> dict[str, str]:
+        """Build a lookup from normalized name → logical file key."""
+        index: dict[str, str] = {}
+        for fp in files:
+            key = self._logical_file_key(fp)
+            # Index by stem (no extension), lowercased, with spaces→dashes normalised
+            stem = Path(key).stem.lower()
+            index[stem] = key
+            # Also index with spaces replaced by dashes
+            dashed = re.sub(r"[\s]+", "-", stem)
+            if dashed != stem:
+                index[dashed] = key
+        return index
 
     def sync_vector_index(self, file_path: str) -> bool:
         """Ensure vector embeddings exist only for currently approved document state."""
@@ -481,6 +518,34 @@ class Indexer:
         except Exception:
             return None
         return None
+
+
+def _normalize_wikilink_target(
+    link_text: str, file_index: dict[str, str]
+) -> tuple[str, bool]:
+    """Resolve a wikilink text to a file path using the file index.
+
+    Matching strategy:
+    - Case-insensitive
+    - Spaces to dashes
+    - Strip special chars for matching
+
+    Returns (file_path, exists).
+    """
+    # Normalize: lowercase, spaces→dashes, strip special chars
+    normalized = link_text.strip().lower()
+    normalized = re.sub(r"[\s]+", "-", normalized)
+    clean = re.sub(r"[^\w-]", "", normalized)
+
+    # Try exact match first
+    if normalized in file_index:
+        return file_index[normalized], True
+    if clean in file_index:
+        return file_index[clean], True
+
+    # Guess a path if not found
+    guessed = clean + ".md" if clean else link_text.strip().lower() + ".md"
+    return guessed, False
 
 
 def _hash_file(file_path: Path) -> str:

@@ -98,3 +98,48 @@ def test_categories_as_csv_string(tmp_path: Path):
     )
     doc = parse_markdown(f)
     assert doc.meta.categories == ["python", "devops"]
+
+
+# ── Wikilink extraction tests ───────────────────────────────────────────
+
+
+def test_extract_wikilinks_single(tmp_path: Path):
+    f = tmp_path / "links.md"
+    f.write_text(
+        "---\ntitle: Links\ncategories: [test]\n---\n\nText [[Python]] end\n",
+        encoding="utf-8",
+    )
+    doc = parse_markdown(f)
+    assert doc.links == ["Python"]
+
+
+def test_extract_wikilinks_multiple(tmp_path: Path):
+    f = tmp_path / "multi.md"
+    f.write_text(
+        "---\ntitle: Multi\ncategories: [test]\n---\n\n"
+        "See [[Python]] and [[Docker]] and [[Python]] again.\n",
+        encoding="utf-8",
+    )
+    doc = parse_markdown(f)
+    assert doc.links == ["Python", "Docker"]  # deduplicated
+
+
+def test_extract_wikilinks_spaces(tmp_path: Path):
+    f = tmp_path / "spaces.md"
+    f.write_text(
+        "---\ntitle: Spaces\ncategories: [test]\n---\n\n"
+        "Check [[Async Patterns]] for details.\n",
+        encoding="utf-8",
+    )
+    doc = parse_markdown(f)
+    assert doc.links == ["Async Patterns"]
+
+
+def test_no_wikilinks(tmp_path: Path):
+    f = tmp_path / "plain.md"
+    f.write_text(
+        "---\ntitle: Plain\ncategories: [test]\n---\n\nNo links here.\n",
+        encoding="utf-8",
+    )
+    doc = parse_markdown(f)
+    assert doc.links == []

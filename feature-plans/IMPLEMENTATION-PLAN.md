@@ -46,7 +46,7 @@ Implement one feature at a time, top to bottom. Check off each feature once it's
 
 ### Tier 1 — Foundation
 
-- [ ] **#1 Wikilinks & Backlinks** — [feature-plans/01-wikilinks-and-backlinks.md](feature-plans/01-wikilinks-and-backlinks.md)
+- [x] **#1 Wikilinks & Backlinks** — [feature-plans/01-wikilinks-and-backlinks.md](feature-plans/01-wikilinks-and-backlinks.md)
   - Parser: `[[wikilink]]` regex extraction, `links` field on `ParsedDocument`
   - DB: `document_links` table with source/target/validity tracking
   - FTS Store: `upsert_links`, `get_backlinks`, `get_outbound_links`, `get_link_validation_report`

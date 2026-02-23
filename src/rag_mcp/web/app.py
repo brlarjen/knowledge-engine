@@ -78,6 +78,7 @@ def create_web_app(
         Route("/api/documents/{path:path}/revisions", endpoint=api_document_revisions),
         Route("/api/documents/{path:path}/revisions/{revision:int}", endpoint=api_document_revision),
         Route("/api/documents/{path:path}/compare", endpoint=api_document_compare),
+        Route("/api/documents/{path:path}/backlinks", endpoint=api_document_backlinks),
         Route("/api/documents/{path:path}", endpoint=api_document),
         Route("/api/search", endpoint=api_search),
         # REST API — category graph
@@ -165,6 +166,10 @@ async def page_document(request: Request) -> Response:
     # Get related documents
     related = _vectors.search_similar(file_path, doc.get("category") or "_uncategorized", n_results=5)
 
+    # Get backlinks
+    backlinks = _fts.get_backlinks(file_path)
+    backlink_count = _fts.get_backlink_count(file_path)
+
     return templates.TemplateResponse("document.html", {
         "request": request,
         "doc": doc,
@@ -172,6 +177,8 @@ async def page_document(request: Request) -> Response:
         "related": related,
         "revisions": revisions,
         "latest_approved": latest_approved,
+        "backlinks": backlinks,
+        "backlink_count": backlink_count,
     })
 
 
@@ -253,6 +260,20 @@ async def api_document_revision(request: Request) -> Response:
     _md.reset()
     rev["rendered_html"] = _md.convert(rev["content"])
     return JSONResponse(rev)
+
+
+async def api_document_backlinks(request: Request) -> Response:
+    file_path = request.path_params["path"]
+    doc = _fts.get_document(file_path)
+    if not doc:
+        return JSONResponse({"error": "Not found"}, status_code=404)
+    backlinks = _fts.get_backlinks(file_path)
+    count = _fts.get_backlink_count(file_path)
+    return JSONResponse({
+        "file_path": file_path,
+        "backlink_count": count,
+        "backlinks": backlinks,
+    })
 
 
 async def api_document_compare(request: Request) -> Response:

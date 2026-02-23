@@ -139,19 +139,94 @@ async def get_document(file_path: str) -> str:
 
 @mcp.tool()
 async def get_related(file_path: str, n: int = 5) -> str:
-    """Find documents related to a given document by semantic similarity. Use to discover additional relevant knowledge after reading a document."""
+    """Find documents related to a given document. Prioritises explicit wikilinks (outbound and backlinks) over semantic similarity. Use to discover additional relevant knowledge after reading a document."""
     ctx: AppContext = mcp.get_context().request_context.lifespan_context
     doc = ctx.fts.get_document(file_path, latest_approved=True)
     if not doc:
         return f"No approved revision found for document: {file_path}"
 
-    results = ctx.vectors.search_similar(file_path, doc.get("category") or "_uncategorized", n_results=n)
-    if not results:
+    seen: set[str] = {file_path}
+    ranked: list[tuple[float, str, str, str, str]] = []  # (score, label, title, category, path)
+
+    # 1. Outbound links (score 100)
+    outbound = ctx.fts.get_outbound_links(file_path)
+    for target_fp in outbound:
+        if target_fp in seen:
+            continue
+        seen.add(target_fp)
+        target_doc = ctx.fts.get_document(target_fp)
+        if target_doc:
+            ranked.append((100, "→ links to", target_doc["title"], target_doc.get("category", ""), target_fp))
+
+    # 2. Backlinks (score 80)
+    backlinks = ctx.fts.get_backlinks(file_path, limit=n)
+    for bl in backlinks:
+        if bl["file_path"] in seen:
+            continue
+        seen.add(bl["file_path"])
+        ranked.append((80, "← linked from", bl["title"], "", bl["file_path"]))
+
+    # 3. Semantic matches (score 50 minus distance)
+    sem_results = ctx.vectors.search_similar(file_path, doc.get("category") or "_uncategorized", n_results=n)
+    for r in sem_results:
+        if r.file_path in seen:
+            continue
+        seen.add(r.file_path)
+        ranked.append((50 - r.distance, "~ similar", r.title, r.category, r.file_path))
+
+    ranked.sort(key=lambda x: x[0], reverse=True)
+    ranked = ranked[:n]
+
+    if not ranked:
         return "No related documents found."
 
     lines: list[str] = [f"Documents related to '{doc['title']}':"]
-    for r in results:
-        lines.append(f"- **{r.title}** [{r.category}] — {r.file_path} (similarity: {1 - r.distance:.2f})")
+    for score, label, title, category, fp in ranked:
+        cat_str = f" [{category}]" if category else ""
+        lines.append(f"- {label} **{title}**{cat_str} — {fp}")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def get_backlinks(file_path: str) -> str:
+    """Get documents that reference this file via [[wikilinks]]. Returns a list of documents linking to this one, with context."""
+    ctx: AppContext = mcp.get_context().request_context.lifespan_context
+    doc = ctx.fts.get_document(file_path)
+    if not doc:
+        return f"Document not found: {file_path}"
+
+    backlinks = ctx.fts.get_backlinks(file_path)
+    count = ctx.fts.get_backlink_count(file_path)
+    if not backlinks:
+        return f"No documents link to '{doc['title']}'."
+
+    lines: list[str] = [f"Documents referencing '{doc['title']}' ({count} total):"]
+    for bl in backlinks:
+        lines.append(
+            f"- **{bl['title']}** — {bl['file_path']}\n"
+            f"  via [[{bl['link_text']}]]"
+        )
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def get_link_validation_report() -> str:
+    """Get all broken [[wikilinks]] across the knowledge base. Useful for knowledge base maintenance and finding links that point to non-existent documents."""
+    ctx: AppContext = mcp.get_context().request_context.lifespan_context
+    broken = ctx.fts.get_link_validation_report()
+    if not broken:
+        return "No broken wikilinks found. All links are valid."
+
+    # Group by source file
+    grouped: dict[str, list[str]] = {}
+    for item in broken:
+        src = item["source_file_path"]
+        grouped.setdefault(src, []).append(item["link_text"])
+
+    lines: list[str] = [f"Broken wikilinks ({len(broken)} total):"]
+    for src, link_texts in grouped.items():
+        links_str = ", ".join(f"[[{t}]]" for t in link_texts)
+        lines.append(f"- **{src}**: {links_str}")
     return "\n".join(lines)
 
 
