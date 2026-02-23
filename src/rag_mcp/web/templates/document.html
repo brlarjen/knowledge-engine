@@ -38,6 +38,41 @@
     .cm-s-rag .CodeMirror-matchingbracket { color: #e5e5e5 !important; text-decoration: underline; }
     .cm-s-rag .CodeMirror-scrollbar-filler { background: #0a0a0a; }
 
+    /* Progressive summarization styles */
+    .summary-card {
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        background: var(--bg-card);
+        padding: 0.85rem 1rem;
+        margin-bottom: 1rem;
+    }
+    .summary-card__toggle {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        cursor: pointer;
+        user-select: none;
+        color: var(--text-secondary);
+        font-size: 0.8rem;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        background: none;
+        border: none;
+        padding: 0;
+        width: 100%;
+        text-align: left;
+    }
+    .summary-card__toggle:hover { color: var(--text); }
+    .summary-card__body { margin-top: 0.7rem; }
+    .summary-tier { margin-bottom: 0.6rem; }
+    .summary-tier__label { font-size: 0.75rem; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 0.2rem; }
+    .summary-tier__content { font-size: 0.9rem; line-height: 1.5; }
+    .summary-tier__list { margin: 0; padding-left: 1.2em; font-size: 0.9rem; line-height: 1.6; }
+    .highlights-list { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
+    .highlights-list__item { padding: 0.3rem 0.65rem; background: rgba(251, 191, 36, 0.15); border: 1px solid rgba(251, 191, 36, 0.3); border-radius: 4px; font-size: 0.82rem; }
+    mark { background: rgba(251, 191, 36, 0.4); padding: 0.1em 0.2em; border-radius: 0.15em; }
+
     .revision-tools {
         display: flex;
         flex-wrap: wrap;
@@ -208,6 +243,41 @@
             </header>
 
             <!-- Preview-only view -->
+            {% if summary_short or summary_points or summary or highlights %}
+            <details class="summary-card" {% if summary_short or summary_points %}open{% endif %}>
+                <summary class="summary-card__toggle">&#x2728; Document Summary</summary>
+                <div class="summary-card__body">
+                    {% if summary_short %}
+                    <div class="summary-tier">
+                        <div class="summary-tier__label">One-liner</div>
+                        <div class="summary-tier__content"><strong>{{ summary_short }}</strong></div>
+                    </div>
+                    {% endif %}
+                    {% if summary_points %}
+                    <div class="summary-tier">
+                        <div class="summary-tier__label">Key Points</div>
+                        <ul class="summary-tier__list">
+                            {% for point in summary_points %}<li class="summary-tier__content">{{ point }}</li>{% endfor %}
+                        </ul>
+                    </div>
+                    {% endif %}
+                    {% if summary %}
+                    <div class="summary-tier">
+                        <div class="summary-tier__label">Full Summary</div>
+                        <div class="summary-tier__content">{{ summary }}</div>
+                    </div>
+                    {% endif %}
+                    {% if highlights %}
+                    <div class="summary-tier">
+                        <div class="summary-tier__label">Highlights</div>
+                        <div class="highlights-list">
+                            {% for hl in highlights %}<span class="highlights-list__item">{{ hl }}</span>{% endfor %}
+                        </div>
+                    </div>
+                    {% endif %}
+                </div>
+            </details>
+            {% endif %}
             <div class="prose" id="prose-view">
                 {{ rendered_content | safe }}
             </div>

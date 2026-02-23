@@ -54,11 +54,12 @@ Implement one feature at a time, top to bottom. Check off each feature once it's
   - MCP: `get_backlinks` tool, `get_link_validation_report` tool, enhanced `get_related`
   - Web: backlinks sidebar, `/api/documents/{path}/backlinks` endpoint
 
-- [ ] **#2 Progressive Summarization** — [feature-plans/02-progressive-summarization.md](feature-plans/02-progressive-summarization.md)
-  - Parser: `summary_short`, `summary_points`, `summary` frontmatter fields
-  - FTS Store: summary columns on documents, summary-aware search
-  - MCP: `get_document_summary(file_path, tier)` tool, `search(..., summary_depth)` parameter
-  - Web: tiered summary display on document page
+- [x] **#2 Progressive Summarization** — [feature-plans/02-progressive-summarization.md](feature-plans/02-progressive-summarization.md)
+  - Parser: `summary_short`, `summary_points`, `summary` frontmatter fields; `==highlights==` extraction
+  - FTS Store: summary columns on documents/revisions tables with migration; `search_by_summary_depth()` method
+  - MCP: `get_document_summary(file_path, tier)` tool; `summary_depth` param on `search()`; summaries/highlights in `get_document()` output
+  - Vector Store: summary-enriched embeddings via `document_summaries` param on `upsert_chunks()`
+  - Web: tiered summary display on document page; `<mark>` highlight rendering; `summary_depth` on API search
 
 - [ ] **#3 Staleness Metrics** — [feature-plans/03-staleness-metrics.md](feature-plans/03-staleness-metrics.md)
   - Parser: `decay_class` frontmatter field (fast/normal/slow)

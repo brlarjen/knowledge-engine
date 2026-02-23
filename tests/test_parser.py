@@ -4,7 +4,7 @@ import textwrap
 from datetime import date as _date
 from pathlib import Path
 
-from rag_mcp.markdown_parser import parse_markdown
+from rag_mcp.markdown_parser import _extract_highlights, _parse_summary_points, parse_markdown
 
 
 def test_parse_basic_document(tmp_knowledge: Path):
@@ -98,3 +98,87 @@ def test_categories_as_csv_string(tmp_path: Path):
     )
     doc = parse_markdown(f)
     assert doc.meta.categories == ["python", "devops"]
+
+
+# ── Progressive summarization tests ─────────────────────────────────────────
+
+
+def test_extract_single_highlight():
+    assert _extract_highlights("This is ==key concept== text.") == ["key concept"]
+
+
+def test_extract_multiple_highlights():
+    result = _extract_highlights("==alpha== and ==beta== and ==alpha== again")
+    # Deduplicated, order-preserved
+    assert result == ["alpha", "beta"]
+
+
+def test_extract_highlights_empty():
+    assert _extract_highlights("No highlights here.") == []
+    assert _extract_highlights("") == []
+
+
+def test_extract_highlights_strips_whitespace():
+    result = _extract_highlights("==  spaced  ==")
+    assert result == ["spaced"]
+
+
+def test_parse_summary_points_yaml_list():
+    result = _parse_summary_points(["Point A", "Point B", "Point C"])
+    assert result == ["Point A", "Point B", "Point C"]
+
+
+def test_parse_summary_points_comma_separated():
+    result = _parse_summary_points("A, B, C")
+    assert result == ["A", "B", "C"]
+
+
+def test_parse_summary_points_yaml_string():
+    result = _parse_summary_points("[X, Y, Z]")
+    assert result == ["X", "Y", "Z"]
+
+
+def test_parse_summary_points_empty():
+    assert _parse_summary_points([]) == []
+    assert _parse_summary_points("") == []
+    assert _parse_summary_points(None) == []
+
+
+def test_parse_markdown_with_all_summary_fields(tmp_path: Path):
+    f = tmp_path / "summarized.md"
+    f.write_text(
+        textwrap.dedent("""\
+            ---
+            title: Docker Networking
+            categories: [devops]
+            summary_short: "How Docker containers communicate"
+            summary_points:
+              - "Bridge networks isolate containers"
+              - "Overlay networks span hosts"
+            summary: "Docker provides networking modes for container communication."
+            ---
+
+            This document explains ==container networking== and ==overlay networks==.
+        """),
+        encoding="utf-8",
+    )
+    doc = parse_markdown(f)
+    assert doc.meta.summary_short == "How Docker containers communicate"
+    assert doc.meta.summary_points == ["Bridge networks isolate containers", "Overlay networks span hosts"]
+    assert doc.meta.summary == "Docker provides networking modes for container communication."
+    assert "container networking" in doc.meta.highlights
+    assert "overlay networks" in doc.meta.highlights
+
+
+def test_parse_markdown_missing_summaries(tmp_path: Path):
+    f = tmp_path / "plain.md"
+    f.write_text(
+        "---\ntitle: Plain\ncategories: [test]\n---\n\nNo summaries here.\n",
+        encoding="utf-8",
+    )
+    doc = parse_markdown(f)
+    assert doc.meta.summary_short == ""
+    assert doc.meta.summary_points == []
+    assert doc.meta.summary == ""
+    assert doc.meta.highlights == []
+

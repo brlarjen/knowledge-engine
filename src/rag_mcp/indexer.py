@@ -284,6 +284,7 @@ class Indexer:
         file_hash = _hash_file(path)
         mtime = path.stat().st_mtime
 
+        # Preserve existing summary fields when they are not re-parsed (content-only update)
         self.fts.upsert_document(
             file_path=doc["file_path"],
             category=category,
@@ -299,6 +300,10 @@ class Indexer:
             categories=categories,
             revision=None,
             create_revision=should_create_revision,
+            summary_short=parsed.meta.summary_short or doc.get("summary_short", ""),
+            summary_points=parsed.meta.summary_points or doc.get("summary_points", []),
+            summary=parsed.meta.summary or doc.get("summary", ""),
+            highlights=parsed.meta.highlights or doc.get("highlights", []),
         )
 
         self.sync_vector_index(doc["file_path"])
@@ -403,6 +408,10 @@ class Indexer:
             categories=categories,
             revision=revision_value,
             create_revision=should_create_revision,
+            summary_short=parsed.meta.summary_short,
+            summary_points=parsed.meta.summary_points,
+            summary=parsed.meta.summary,
+            highlights=parsed.meta.highlights,
         )
 
         self.sync_vector_index(parsed.meta.file_path)
@@ -436,7 +445,13 @@ class Indexer:
                 "title": doc.get("title", c.title),
                 "heading_path": c.heading_path,
             })
-        self.vectors.upsert_chunks(chunk_category, chunk_dicts)
+        document_summaries = {
+            file_path: {
+                "summary_short": doc.get("summary_short", ""),
+                "summary_points": doc.get("summary_points", []),
+            }
+        } if doc.get("summary_short") or doc.get("summary_points") else None
+        self.vectors.upsert_chunks(chunk_category, chunk_dicts, document_summaries=document_summaries)
         return True
 
     def _resolve_disk_path(self, file_path: str) -> Path:

@@ -8,6 +8,34 @@ from datetime import date as _date
 from pathlib import Path
 
 import frontmatter
+import yaml
+
+
+_HIGHLIGHT_RE = re.compile(r"==([^=]+)==", re.MULTILINE)
+
+
+def _extract_highlights(body: str) -> list[str]:
+    """Extract ==highlighted text== from markdown, deduplicated, order-preserved."""
+    seen: set[str] = set()
+    results: list[str] = []
+    for match in _HIGHLIGHT_RE.finditer(body):
+        text = match.group(1).strip()
+        if text and text.lower() not in seen:
+            seen.add(text.lower())
+            results.append(text)
+    return results
+
+
+def _parse_summary_points(value: object) -> list[str]:
+    """Parse summary_points from YAML list or comma-separated string."""
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if item]
+    if isinstance(value, str):
+        value = value.strip()
+        if value.startswith("[") and value.endswith("]"):
+            return yaml.safe_load(value) or []
+        return [item.strip() for item in value.split(",") if item.strip()]
+    return []
 
 
 @dataclass
@@ -24,6 +52,10 @@ class DocumentMeta:
     in_review_by: str = ""
     status: str = "draft"
     revision: int = 1
+    summary_short: str = ""
+    summary_points: list[str] = field(default_factory=list)
+    summary: str = ""
+    highlights: list[str] = field(default_factory=list)
 
     @property
     def quality(self) -> str:
@@ -118,6 +150,10 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
         in_review_by=str(fm.get("in_review_by", fm.get("flagged_by", ""))),
         status=str(fm.get("status", fm.get("quality", "draft"))) if (fm.get("status") or fm.get("quality")) else "draft",
         revision=int(fm.get("revision", 1)) if str(fm.get("revision", "")).strip().isdigit() else 1,
+        summary_short=str(fm.get("summary_short", "")).strip(),
+        summary_points=_parse_summary_points(fm.get("summary_points", [])),
+        summary=str(fm.get("summary", "")).strip(),
+        highlights=_extract_highlights(body),
     )
 
     chunks = _split_by_headings(body, fp_str, primary_category, title)

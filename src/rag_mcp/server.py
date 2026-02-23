@@ -115,9 +115,26 @@ async def search(
     query: str,
     category: str | None = None,
     search_type: str = "hybrid",
+    summary_depth: int = 3,
 ) -> str:
-    """Search the personal knowledge base for relevant documents. Use this FIRST when the user asks about any technical topic to check for existing knowledge. search_type: 'keyword' (exact match), 'semantic' (meaning-based), or 'hybrid' (both, recommended). Returns titles, file paths, and snippets — use get_document to read the full content of interesting results."""
+    """Search the personal knowledge base for relevant documents. Use this FIRST when the user asks about any technical topic to check for existing knowledge. search_type: 'keyword' (exact match), 'semantic' (meaning-based), or 'hybrid' (both, recommended). summary_depth: 1=summary_short only (fast scan), 2=summary+points, 3=full content (default). Returns titles, file paths, and snippets — use get_document to read the full content of interesting results."""
     ctx: AppContext = mcp.get_context().request_context.lifespan_context
+    if summary_depth in (1, 2):
+        results = ctx.fts.search_by_summary_depth(
+            query,
+            summary_depth=summary_depth,
+            category=category,
+            limit=10,
+            verified_only=True,
+        )
+        if not results:
+            return f"No results found for '{query}'."
+        lines: list[str] = [f"Results for '{query}' (summary depth {summary_depth}):"]
+        for r in results:
+            lines.append(f"\n### {r.title}")
+            lines.append(f"**Category:** {r.category} | **Path:** {r.file_path}")
+            lines.append(f"> {r.snippet}")
+        return "\n".join(lines)
     return _do_search(ctx, query, category, search_type)
 
 
@@ -128,13 +145,66 @@ async def get_document(file_path: str) -> str:
     doc = ctx.fts.get_document(file_path, latest_approved=True)
     if not doc:
         return f"No approved revision found for document: {file_path}"
-    return (
-        f"# {doc['title']}\n"
-        f"**Category:** {doc['category']}\n"
-        f"**Path:** {doc['file_path']}\n"
-        f"**Revision:** {doc.get('revision', 1)}\n\n"
-        f"{doc['content']}"
-    )
+    lines: list[str] = [
+        f"# {doc['title']}",
+        f"**Category:** {doc['category']}",
+        f"**Path:** {doc['file_path']}",
+        f"**Revision:** {doc.get('revision', 1)}",
+    ]
+    if doc.get("summary_short"):
+        lines.append(f"\n**Summary:** {doc['summary_short']}")
+    if doc.get("summary_points"):
+        lines.append("\n**Key Points:**")
+        for pt in doc["summary_points"]:
+            lines.append(f"- {pt}")
+    if doc.get("highlights"):
+        lines.append("\n**Highlights:** " + ", ".join(doc["highlights"]))
+    lines.append(f"\n{doc['content']}")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def get_document_summary(file_path: str, tier: int = 3) -> str:
+    """Get a tiered summary of a document without reading the full content.
+
+    tier=1: One-liner summary only (fastest).
+    tier=2: One-liner + key bullet points.
+    tier=3: One-liner + bullets + full summary paragraph (default).
+
+    Includes highlights if present. Use before get_document for a quick overview.
+    """
+    ctx: AppContext = mcp.get_context().request_context.lifespan_context
+    doc = ctx.fts.get_document(file_path, latest_approved=True)
+    if not doc:
+        doc = ctx.fts.get_document(file_path)
+    if not doc:
+        return f"Document not found: {file_path}"
+
+    lines: list[str] = [f"# {doc['title']} — Summary"]
+    lines.append(f"**Category:** {doc['category']} | **Status:** {doc.get('status', 'draft')}")
+
+    summary_short = doc.get("summary_short", "")
+    summary_points = doc.get("summary_points", [])
+    summary = doc.get("summary", "")
+    highlights = doc.get("highlights", [])
+
+    if summary_short:
+        lines.append(f"\n**One-liner:** {summary_short}")
+    elif not summary_points and not summary:
+        lines.append("\n_(No summary available. Use get_document to read the full content.)_")
+
+    if tier >= 2 and summary_points:
+        lines.append("\n**Key Points:**")
+        for pt in summary_points:
+            lines.append(f"- {pt}")
+
+    if tier >= 3 and summary:
+        lines.append(f"\n**Full Summary:**\n{summary}")
+
+    if highlights:
+        lines.append("\n**Highlights:** " + ", ".join(highlights))
+
+    return "\n".join(lines)
 
 
 @mcp.tool()
