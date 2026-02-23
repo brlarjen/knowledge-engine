@@ -4,7 +4,7 @@ import textwrap
 from pathlib import Path
 
 from rag_mcp.fts_store import FTSStore
-from rag_mcp.indexer import Indexer
+from rag_mcp.indexer import Indexer, _normalize_wikilink_target
 from rag_mcp.vector_store import VectorStore
 
 
@@ -192,3 +192,71 @@ newer archived body
 
         revisions = fts.get_revisions(fp)
         assert [r["revision"] for r in revisions] == [4, 3, 1]
+
+
+class TestWikilinkNormalization:
+    def test_normalize_case_insensitive(self):
+        file_index = {"python": "python.md", "docker": "docker.md"}
+        path, exists = _normalize_wikilink_target("PYTHON", file_index)
+        assert exists is True
+        assert path == "python.md"
+
+    def test_normalize_spaces_to_dash(self):
+        file_index = {"async-patterns": "async-patterns.md"}
+        path, exists = _normalize_wikilink_target("Async Patterns", file_index)
+        assert exists is True
+        assert path == "async-patterns.md"
+
+    def test_normalize_not_found(self):
+        file_index = {"python": "python.md"}
+        path, exists = _normalize_wikilink_target("NonExistent", file_index)
+        assert exists is False
+        assert path.endswith(".md")
+
+
+class TestWikilinkIndexing:
+    def test_wikilinks_indexed_during_sync(
+        self, indexer: Indexer, fts: FTSStore, tmp_knowledge: Path,
+    ):
+        """Create a doc with wikilinks, index it, verify links are stored."""
+        linking = tmp_knowledge / "python" / "linking.md"
+        linking.write_text(
+            textwrap.dedent("""\
+                ---
+                title: Linking Doc
+                categories: [python]
+                status: draft
+                ---
+
+                This doc links to [[Python Basics]] and [[Docker Fundamentals]].
+            """),
+            encoding="utf-8",
+        )
+        indexer.run_full_sync(force=True)
+
+        outbound = fts.get_outbound_links("linking.md")
+        # Should have resolved at least the basics link
+        assert len(outbound) >= 1
+
+    def test_broken_wikilink_tracked(
+        self, indexer: Indexer, fts: FTSStore, tmp_knowledge: Path,
+    ):
+        """Broken wikilinks should be stored with is_valid=0."""
+        broken = tmp_knowledge / "python" / "broken-links.md"
+        broken.write_text(
+            textwrap.dedent("""\
+                ---
+                title: Broken Links
+                categories: [python]
+                status: draft
+                ---
+
+                Links to [[Totally Missing Doc]] which does not exist.
+            """),
+            encoding="utf-8",
+        )
+        indexer.run_full_sync(force=True)
+
+        report = fts.get_link_validation_report()
+        broken_texts = [r["link_text"] for r in report]
+        assert "Totally Missing Doc" in broken_texts

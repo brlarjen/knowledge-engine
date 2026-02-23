@@ -113,6 +113,32 @@ class FTSStore:
         """)
         self._conn.commit()
 
+        # Wikilinks / backlinks table
+        self._conn.executescript("""
+            CREATE TABLE IF NOT EXISTS document_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_file_path TEXT NOT NULL,
+                target_file_path TEXT NOT NULL,
+                target_title TEXT NOT NULL DEFAULT '',
+                link_text TEXT NOT NULL,
+                is_valid INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+                UNIQUE(source_file_path, target_file_path, link_text)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_links_source ON document_links(source_file_path);
+            CREATE INDEX IF NOT EXISTS idx_links_target ON document_links(target_file_path);
+            CREATE INDEX IF NOT EXISTS idx_links_valid ON document_links(is_valid);
+
+            CREATE TRIGGER IF NOT EXISTS document_links_delete
+            AFTER DELETE ON documents
+            BEGIN
+                DELETE FROM document_links
+                WHERE source_file_path = OLD.file_path OR target_file_path = OLD.file_path;
+            END;
+        """)
+        self._conn.commit()
+
     def _migrate_schema(self) -> None:
         """Add metadata columns if they don't exist (for existing DBs)."""
         cursor = self._conn.execute("PRAGMA table_info(documents)")
@@ -932,6 +958,86 @@ class FTSStore:
             "SELECT COUNT(*) as total_docs, COUNT(DISTINCT category) as total_categories FROM documents"
         ).fetchone()
         return dict(row)
+
+    # ── Wikilink / backlink methods ────────────────────────────────────────
+
+    def upsert_links(
+        self,
+        source_file_path: str,
+        links: list[dict],
+    ) -> None:
+        """Replace outbound links for a source document.
+
+        Each item in *links* must have keys: link_text, target_file_path, is_valid.
+        Optionally: target_title.
+        """
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self._conn.execute(
+            "DELETE FROM document_links WHERE source_file_path = ?",
+            (source_file_path,),
+        )
+        for link in links:
+            self._conn.execute(
+                """INSERT INTO document_links
+                       (source_file_path, target_file_path, target_title, link_text, is_valid, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(source_file_path, target_file_path, link_text) DO UPDATE SET
+                       target_title = excluded.target_title,
+                       is_valid = excluded.is_valid""",
+                (
+                    source_file_path,
+                    link["target_file_path"],
+                    link.get("target_title", ""),
+                    link["link_text"],
+                    1 if link["is_valid"] else 0,
+                    now,
+                ),
+            )
+        self._conn.commit()
+
+    def get_backlinks(self, file_path: str, limit: int = 10) -> list[dict]:
+        """Get documents that link TO this file via wikilinks."""
+        rows = self._conn.execute(
+            """SELECT dl.source_file_path AS file_path, d.title, dl.link_text,
+                      SUBSTR(d.content, 1, 200) AS snippet
+               FROM document_links dl
+               JOIN documents d ON d.file_path = dl.source_file_path
+               WHERE dl.target_file_path = ? AND dl.is_valid = 1
+               ORDER BY d.title
+               LIMIT ?""",
+            (file_path, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def get_backlink_count(self, file_path: str) -> int:
+        """Count distinct documents linking TO this file."""
+        row = self._conn.execute(
+            """SELECT COUNT(DISTINCT source_file_path) AS cnt
+               FROM document_links
+               WHERE target_file_path = ? AND is_valid = 1""",
+            (file_path,),
+        ).fetchone()
+        return int(row["cnt"]) if row else 0
+
+    def get_outbound_links(self, file_path: str) -> list[str]:
+        """Get file paths this document links TO."""
+        rows = self._conn.execute(
+            """SELECT DISTINCT target_file_path
+               FROM document_links
+               WHERE source_file_path = ? AND is_valid = 1""",
+            (file_path,),
+        ).fetchall()
+        return [r["target_file_path"] for r in rows]
+
+    def get_link_validation_report(self) -> list[dict]:
+        """Return all broken (is_valid=0) wikilinks across the knowledge base."""
+        rows = self._conn.execute(
+            """SELECT source_file_path, link_text, target_file_path
+               FROM document_links
+               WHERE is_valid = 0
+               ORDER BY source_file_path, link_text"""
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def close(self) -> None:
         self._conn.close()

@@ -262,8 +262,9 @@
         </div>
     </article>
 
-    {% if related %}
+    {% if related or backlink_count > 0 %}
     <aside class="document-sidebar" id="doc-sidebar">
+        {% if related %}
         <div class="sidebar-section">
             <h3 class="sidebar-section__title">related</h3>
             <ul class="related-list">
@@ -277,6 +278,22 @@
                 {% endfor %}
             </ul>
         </div>
+        {% endif %}
+        {% if backlink_count > 0 %}
+        <div class="sidebar-section">
+            <h3 class="sidebar-section__title">referenced by ({{ backlink_count }})</h3>
+            <ul class="related-list">
+                {% for bl in backlinks %}
+                <li>
+                    <a href="/document/{{ bl.file_path }}" class="related-list__link">
+                        <span class="related-list__title">{{ bl.title }}</span>
+                        <span class="related-list__snippet">via [[{{ bl.link_text }}]]</span>
+                    </a>
+                </li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
     </aside>
     {% endif %}
 </div>
